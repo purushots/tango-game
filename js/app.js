@@ -7,6 +7,13 @@
   const SIZE = 6;
   const CELLS = SIZE * SIZE;
 
+  // The shared campaign: Level #N is TANGO_PUZZLES[N-1], the same for everyone.
+  // Null only if the pack failed to load — then we fall back to live generation
+  // so the app still works.
+  const PUZZLES = (Array.isArray(window.TANGO_PUZZLES) && window.TANGO_PUZZLES.length)
+    ? window.TANGO_PUZZLES
+    : null;
+
   const STATE_KEY = 'tango.state.v1';
   const NO_KEY = 'tango.puzzleNo';
   const SOLVES_KEY = 'tango.solves';
@@ -351,14 +358,17 @@
     if (!document.hidden) startTimer();
   }
 
+  // Advance to the next campaign level, looping back to #1 after the last.
   function newPuzzle() {
     stopTimer();
+    const total = PUZZLES ? PUZZLES.length : 0;
     let no = 1;
     try {
-      no = parseInt(localStorage.getItem(NO_KEY) || '0', 10) + 1;
+      const prev = parseInt(localStorage.getItem(NO_KEY) || '0', 10) || 0;
+      no = total ? (prev % total) + 1 : prev + 1;
       localStorage.setItem(NO_KEY, String(no));
     } catch (e) { /* ignore */ }
-    const puzzle = E.generatePuzzle();
+    const puzzle = PUZZLES ? PUZZLES[no - 1] : E.generatePuzzle();
     startPuzzle(puzzle, puzzle.givens.slice(), [], 0, no);
   }
 
