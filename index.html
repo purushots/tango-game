@@ -20,7 +20,7 @@
     <div class="header-inner">
       <div class="brand">
         <span class="wordmark">Tango</span>
-        <span class="puzzle-no" id="puzzleNo">#1</span>
+        <button type="button" class="puzzle-no" id="puzzleNo" aria-haspopup="dialog" aria-label="Choose level">#1</button>
       </div>
       <div class="timer" aria-label="Elapsed time">
         <svg class="glyph" viewBox="0 0 16 16" aria-hidden="true">
@@ -90,6 +90,15 @@
       </p>
       <p class="win-solves" id="winSolves"></p>
       <button type="button" class="primary" id="newPuzzleBtn">Next level</button>
+    </div>
+  </div>
+
+  <!-- Level selector -->
+  <div class="overlay" id="levelsOverlay" hidden>
+    <div class="sheet levels-sheet" role="dialog" aria-modal="true" aria-labelledby="levelsTitle">
+      <h2 id="levelsTitle">Levels</h2>
+      <div class="levels-grid" id="levelsGrid"></div>
+      <button type="button" class="primary" id="levelsCloseBtn">Close</button>
     </div>
   </div>
 

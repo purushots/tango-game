@@ -16,7 +16,13 @@
 
   const STATE_KEY = 'tango.state.v1';
   const NO_KEY = 'tango.puzzleNo';
+  const MAX_KEY = 'tango.maxLevel';
   const SOLVES_KEY = 'tango.solves';
+  const EPOCH_KEY = 'tango.epoch';
+
+  // Bump to restart the campaign for everyone: on the next load each player is
+  // wiped back to Level 1 (progress, in-progress board, and solves cleared).
+  const CAMPAIGN_EPOCH = '2';
 
   const ERROR_DELAY_MS = 500;   // debounce before error marks appear
   const HINT_FILL_MS = 950;     // beat between hint explanation and auto-fill
@@ -51,6 +57,12 @@
     `<svg viewBox="0 0 10 10" aria-hidden="true" fill="none" stroke-width="1.6" stroke-linecap="round">` +
     `<path d="M2.2 2.2l5.6 5.6M7.8 2.2l-5.6 5.6"/></svg>`;
 
+  const LOCK_SVG =
+    `<svg class="lock" viewBox="0 0 16 16" aria-hidden="true" fill="none" ` +
+    `stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">` +
+    `<rect x="3.5" y="7" width="9" height="6.3" rx="1.3"/>` +
+    `<path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>`;
+
   // ---------- DOM ----------
 
   const $ = (id) => document.getElementById(id);
@@ -69,6 +81,9 @@
   const winTime = $('winTime');
   const winSolves = $('winSolves');
   const newPuzzleBtn = $('newPuzzleBtn');
+  const levelsOverlay = $('levelsOverlay');
+  const levelsGrid = $('levelsGrid');
+  const levelsCloseBtn = $('levelsCloseBtn');
 
   // ---------- State ----------
 
@@ -142,7 +157,7 @@
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) stopTimer();
-    else if (!state.won && rulesOverlay.hidden) startTimer();
+    else if (!state.won && rulesOverlay.hidden && levelsOverlay.hidden) startTimer();
   });
 
   // ---------- Rendering ----------
@@ -358,6 +373,20 @@
     if (!document.hidden) startTimer();
   }
 
+  // Highest unlocked level. Grows only when advancing to a new level, which is
+  // solve-gated (see newPuzzle), so it equals the highest level legitimately
+  // reached. Clamped to the pack size.
+  function getMaxLevel() {
+    const total = PUZZLES ? PUZZLES.length : Infinity;
+    let m = 1;
+    try { m = parseInt(localStorage.getItem(MAX_KEY) || '1', 10) || 1; } catch (e) { /* ignore */ }
+    return Math.min(Math.max(m, 1), total);
+  }
+
+  function unlockUpTo(no) {
+    try { if (no > getMaxLevel()) localStorage.setItem(MAX_KEY, String(no)); } catch (e) { /* ignore */ }
+  }
+
   // Advance to the next campaign level, looping back to #1 after the last.
   function newPuzzle() {
     stopTimer();
@@ -368,11 +397,38 @@
       no = total ? (prev % total) + 1 : prev + 1;
       localStorage.setItem(NO_KEY, String(no));
     } catch (e) { /* ignore */ }
+    unlockUpTo(no);
     const puzzle = PUZZLES ? PUZZLES[no - 1] : E.generatePuzzle();
     startPuzzle(puzzle, puzzle.givens.slice(), [], 0, no);
   }
 
+  // Jump to an already-unlocked level from the selector (does not advance the
+  // frontier). Starts the chosen level fresh.
+  function goToLevel(no) {
+    if (!PUZZLES || no < 1 || no > PUZZLES.length || no > getMaxLevel()) return;
+    stopTimer();
+    levelsOverlay.hidden = true;
+    try { localStorage.setItem(NO_KEY, String(no)); } catch (e) { /* ignore */ }
+    const puzzle = PUZZLES[no - 1];
+    startPuzzle(puzzle, puzzle.givens.slice(), [], 0, no);
+  }
+
+  // One-time campaign restart: when CAMPAIGN_EPOCH changes, wipe every player
+  // back to a clean Level 1 (in-progress board, level, unlocks, and lifetime
+  // solves all cleared). Runs before any saved state is read.
+  function applyEpochReset() {
+    try {
+      if (localStorage.getItem(EPOCH_KEY) === CAMPAIGN_EPOCH) return;
+      localStorage.removeItem(STATE_KEY);
+      localStorage.removeItem(NO_KEY);
+      localStorage.removeItem(MAX_KEY);
+      localStorage.removeItem(SOLVES_KEY);
+      localStorage.setItem(EPOCH_KEY, CAMPAIGN_EPOCH);
+    } catch (e) { /* ignore */ }
+  }
+
   function init() {
+    applyEpochReset();
     const saved = loadState();
     if (saved) {
       startPuzzle(saved.puzzle, saved.board, saved.undo || [], saved.elapsed || 0,
@@ -394,12 +450,55 @@
 
   function closeRules() {
     rulesOverlay.hidden = true;
-    if (!state.won && !document.hidden) startTimer();
+    if (!state.won && !document.hidden && levelsOverlay.hidden) startTimer();
     howBtn.focus();
   }
 
+  // ---------- Level selector ----------
+
+  function renderLevels() {
+    const total = PUZZLES ? PUZZLES.length : 0;
+    const max = getMaxLevel();
+    const frag = document.createDocumentFragment();
+    for (let n = 1; n <= total; n++) {
+      const locked = n > max;
+      const current = n === state.puzzleNo;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'level-tile' + (locked ? ' locked' : '') + (current ? ' current' : '');
+      btn.innerHTML = locked ? LOCK_SVG : String(n);
+      btn.setAttribute('aria-label', `Level ${n}${current ? ', current' : ''}${locked ? ', locked' : ''}`);
+      if (locked) btn.disabled = true;
+      else btn.addEventListener('click', () => goToLevel(n));
+      frag.appendChild(btn);
+    }
+    levelsGrid.innerHTML = '';
+    levelsGrid.appendChild(frag);
+  }
+
+  function openLevels() {
+    if (!PUZZLES) return;
+    renderLevels();
+    levelsOverlay.hidden = false;
+    stopTimer();
+    const cur = levelsGrid.querySelector('.current');
+    if (cur) {
+      levelsGrid.scrollTop = cur.offsetTop - levelsGrid.offsetTop
+        - (levelsGrid.clientHeight - cur.clientHeight) / 2;
+    }
+    levelsCloseBtn.focus();
+  }
+
+  function closeLevels() {
+    levelsOverlay.hidden = true;
+    if (!state.won && !document.hidden && rulesOverlay.hidden) startTimer();
+    puzzleNoEl.focus();
+  }
+
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !rulesOverlay.hidden) closeRules();
+    if (e.key !== 'Escape') return;
+    if (!levelsOverlay.hidden) closeLevels();
+    else if (!rulesOverlay.hidden) closeRules();
   });
 
   // ---------- Wiring ----------
@@ -411,6 +510,9 @@
   rulesCloseBtn.addEventListener('click', closeRules);
   rulesOverlay.addEventListener('click', (e) => { if (e.target === rulesOverlay) closeRules(); });
   newPuzzleBtn.addEventListener('click', newPuzzle);
+  puzzleNoEl.addEventListener('click', openLevels);
+  levelsCloseBtn.addEventListener('click', closeLevels);
+  levelsOverlay.addEventListener('click', (e) => { if (e.target === levelsOverlay) closeLevels(); });
 
   init();
 
