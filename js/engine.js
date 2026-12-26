@@ -232,6 +232,7 @@
           return {
             cell: cn.a,
             value: MOON,
+            pairs: true,
             reason: `This = pair would need two suns, but this ${line.name} can't fit two more, so both must be moons.`,
             involved: [cn.b, ...placedS],
           };
@@ -240,6 +241,7 @@
           return {
             cell: cn.a,
             value: SUN,
+            pairs: true,
             reason: `This = pair would need two moons, but this ${line.name} can't fit two more, so both must be suns.`,
             involved: [cn.b, ...placedM],
           };
@@ -264,7 +266,8 @@
             return {
               cell: others[0],
               value: MOON,
-              reason: `The × pairs in this ${line.name} use up its remaining suns, so this cell must be a moon.`,
+              pairs: true,
+            reason: `The × pairs in this ${line.name} use up its remaining suns, so this cell must be a moon.`,
               involved,
             };
           }
@@ -272,7 +275,8 @@
             return {
               cell: others[0],
               value: SUN,
-              reason: `The × pairs in this ${line.name} use up its remaining moons, so this cell must be a sun.`,
+              pairs: true,
+            reason: `The × pairs in this ${line.name} use up its remaining moons, so this cell must be a sun.`,
               involved,
             };
           }
@@ -294,6 +298,67 @@
       board[d.cell] = d.value;
       deductions.push(d);
     }
+  }
+
+  // --- Whole-line deduction ----------------------------------------------------
+  // Real dailies need this from midweek on, and nothing harder.
+
+  // Every way a line of six can be filled: 3 of each, never 3 in a row.
+  const FILLS = [];
+  for (let m = 0; m < 64; m++) {
+    const f = Array.from({ length: SIZE }, (_, k) => ((m >> k) & 1 ? SUN : MOON));
+    if (f.filter((v) => v === SUN).length !== 3) continue;
+    if (f.some((v, k) => k >= 2 && v === f[k - 1] && v === f[k - 2])) continue;
+    FILLS.push(f);
+  }
+
+  // One line on its own: a cell that has the same value in every legal fill.
+  function lineDeduction(board, puzzle) {
+    let best = null;
+    for (const line of LINES) {
+      const empty = line.cells.filter((c) => board[c] === 0);
+      if (empty.length === 0 || (best && empty.length >= best.empty)) continue;
+      const signs = puzzle.constraints
+        .map((cn) => [line.cells.indexOf(cn.a), line.cells.indexOf(cn.b), cn.type === 'eq'])
+        .filter(([a, b]) => a !== -1 && b !== -1);
+      const fits = FILLS.filter((f) =>
+        f.every((v, k) => board[line.cells[k]] === 0 || board[line.cells[k]] === v) &&
+        signs.every(([a, b, eq]) => (f[a] === f[b]) === eq));
+      if (fits.length === 0) continue;
+      const k = line.cells.findIndex((c, j) => board[c] === 0 && fits.every((f) => f[j] === fits[0][j]));
+      if (k === -1) continue;
+      const v = fits[0][k];
+      best = {
+        empty: empty.length,
+        cell: line.cells[k],
+        value: v,
+        reason: `Try a ${NAME[opp(v)]} here: ${line.name} can't then be finished with three of each and no three together. So it's a ${NAME[v]}.`,
+        involved: line.cells.filter((c) => c !== line.cells[k]),
+      };
+    }
+    return best;
+  }
+
+  // Easiest deduction available, tagged with its tier:
+  //   1 sign, no-three or count   2 pairs in a line   3 whole line
+  function nextStep(board, puzzle) {
+    const d = findDeduction(board, puzzle);
+    if (d) return { ...d, tier: d.pairs ? 2 : 1 };
+    const l = lineDeduction(board, puzzle);
+    return l && { ...l, tier: 3 };
+  }
+
+  // Solve and grade. counts[t] = deductions needed at tier t.
+  function analyze(puzzle) {
+    const board = puzzle.givens.slice();
+    const counts = [0, 0, 0, 0];
+    while (board.includes(0)) {
+      const d = nextStep(board, puzzle);
+      if (!d) return { solved: false, counts, board };
+      counts[d.tier]++;
+      board[d.cell] = d.value;
+    }
+    return { solved: true, counts, board };
   }
 
   // --- Puzzle generator --------------------------------------------------------
@@ -439,7 +504,7 @@
       }
     }
 
-    const d = findDeduction(board, puzzle);
+    const d = nextStep(board, puzzle);
     if (d) return d;
 
     // Unreachable in normal play (puzzles are logic-solvable), but never
@@ -453,6 +518,7 @@
     validate,
     hint,
     generateSolution,
+    analyze,
     TUNING,
     // Private helpers, exposed for the test suite.
     _countSolutions: countSolutions,

@@ -7,18 +7,18 @@
   const SIZE = 6;
   const CELLS = SIZE * SIZE;
 
-  // The shared campaign: Level #N is TANGO_PUZZLES[N-1], the same for everyone.
-  // Null only if the pack failed to load — then we fall back to live generation
-  // so the app still works.
+  // The original levels: Level N is TANGO_PUZZLES[N-1], the same for everyone.
   const PUZZLES = (Array.isArray(window.TANGO_PUZZLES) && window.TANGO_PUZZLES.length)
     ? window.TANGO_PUZZLES
     : null;
+  const PACK = window.TANGO_WEEKDAYS;
 
   const STATE_KEY = 'tango.state.v1';
   const NO_KEY = 'tango.puzzleNo';
   const MAX_KEY = 'tango.maxLevel';
   const SOLVES_KEY = 'tango.solves';
   const EPOCH_KEY = 'tango.epoch';
+  const DAYS_KEY = 'tango.weekdays';
 
   // Bump to restart the campaign for everyone: on the next load each player is
   // wiped back to Level 1 (progress, in-progress board, and solves cleared).
@@ -69,7 +69,8 @@
     board: null,
     undo: [],
     elapsed: 0,
-    puzzleNo: 1,
+    day: null,      // 0..6 for a weekday board, null for the original levels
+    puzzleNo: 1,    // position in that weekday, or the original level
     won: false,
   };
 
@@ -91,6 +92,7 @@
         board: state.board,
         undo: state.undo,
         elapsed: state.elapsed,
+        day: state.day,
         puzzleNo: state.puzzleNo,
       }));
     } catch (e) { /* storage full/unavailable — play on without persistence */ }
@@ -329,7 +331,9 @@
       localStorage.setItem(SOLVES_KEY, String(solves));
       localStorage.removeItem(STATE_KEY);
     } catch (e) { /* ignore */ }
-    winTitle.textContent = 'Level ' + state.puzzleNo + ' solved';
+    if (state.day === null) unlockUpTo(state.puzzleNo + 1);
+    else days.markSolved(state.day, state.puzzleNo - 1);
+    winTitle.textContent = boardName() + ' solved';
     winSub.textContent = 'In ' + fmtTime(state.elapsed) + ', ' + (solves === 1 ? 'your first solve' : solves + ' solved so far');
     setMessage('', '');
     setTimeout(() => {
@@ -343,12 +347,15 @@
 
   // ---------- Puzzle lifecycle ----------
 
-  function startPuzzle(puzzle, board, undo, elapsed, puzzleNo) {
+  const boardName = () => (state.day === null ? 'Level ' + state.puzzleNo : days.label(state.day, state.puzzleNo - 1));
+
+  function startPuzzle(puzzle, board, undo, elapsed, puzzleNo, day) {
     state.puzzle = puzzle;
     state.board = board;
     state.undo = undo;
     state.elapsed = elapsed;
     state.puzzleNo = puzzleNo;
+    state.day = day;
     state.won = false;
     cancelHint();
     clearBtn.disabled = false;
@@ -356,7 +363,8 @@
     toolsEl.hidden = false;
     boardEl.classList.remove('won');
     clearTimeout(errTimer);
-    levelName.textContent = 'Level ' + puzzleNo;
+    levelName.textContent = boardName();
+    newPuzzleBtn.textContent = day === null ? 'Next level' : 'Next ' + days.NAMES[day];
     buildBoard();
     setMessage('', '');
     updateUndoBtn();
@@ -365,9 +373,8 @@
     if (!document.hidden) startTimer();
   }
 
-  // Highest unlocked level. Grows only when advancing to a new level, which is
-  // solve-gated (see newPuzzle), so it equals the highest level legitimately
-  // reached. Clamped to the pack size.
+  // Highest unlocked original level. Solving a level unlocks the next one.
+  // Clamped to the pack size.
   function getMaxLevel() {
     const total = PUZZLES ? PUZZLES.length : Infinity;
     let m = 1;
@@ -379,19 +386,16 @@
     try { if (no > getMaxLevel()) localStorage.setItem(MAX_KEY, String(no)); } catch (e) { /* ignore */ }
   }
 
-  // Advance to the next campaign level, looping back to #1 after the last.
-  function newPuzzle() {
+  function nextBoard() {
+    if (state.day === null) goToLevel(state.puzzleNo % PUZZLES.length + 1);
+    else playDay(state.day, days.next(state.day, state.puzzleNo - 1));
+  }
+
+  function playDay(day, index) {
     stopTimer();
-    const total = PUZZLES ? PUZZLES.length : 0;
-    let no = 1;
-    try {
-      const prev = parseInt(localStorage.getItem(NO_KEY) || '0', 10) || 0;
-      no = total ? (prev % total) + 1 : prev + 1;
-      localStorage.setItem(NO_KEY, String(no));
-    } catch (e) { /* ignore */ }
-    unlockUpTo(no);
-    const puzzle = PUZZLES ? PUZZLES[no - 1] : E.generatePuzzle();
-    startPuzzle(puzzle, puzzle.givens.slice(), [], 0, no);
+    levelsOverlay.hidden = true;
+    const puzzle = PACK[day][index];
+    startPuzzle(puzzle, puzzle.givens.slice(), [], 0, index + 1, day);
   }
 
   // Jump to an already-unlocked level from the selector (does not advance the
@@ -402,7 +406,7 @@
     levelsOverlay.hidden = true;
     try { localStorage.setItem(NO_KEY, String(no)); } catch (e) { /* ignore */ }
     const puzzle = PUZZLES[no - 1];
-    startPuzzle(puzzle, puzzle.givens.slice(), [], 0, no);
+    startPuzzle(puzzle, puzzle.givens.slice(), [], 0, no, null);
   }
 
   // One-time campaign restart: when CAMPAIGN_EPOCH changes, wipe every player
@@ -419,17 +423,42 @@
     } catch (e) { /* ignore */ }
   }
 
+  const days = window.Days({
+    pack: PACK,
+    key: DAYS_KEY,
+    current: () => ({ day: state.day, index: state.puzzleNo - 1 }),
+    play: playDay,
+    original: PUZZLES && {
+      total: PUZZLES.length,
+      max: getMaxLevel,
+      current: () => (state.day === null ? state.puzzleNo : 0),
+      play: goToLevel,
+    },
+  });
+
+  // Pick up a board that's under way; otherwise open today's weekday.
   function init() {
     applyEpochReset();
     const saved = loadState();
-    if (saved) {
+    let firstVisit = false;
+    try {
+      // First run with weekdays. A finished level used to unlock the next one only
+      // when that was opened, so do it here for anyone who stopped after a win.
+      if (localStorage.getItem(DAYS_KEY) === null) {
+        const last = parseInt(localStorage.getItem(NO_KEY) || '0', 10) || 0;
+        firstVisit = !last;
+        if (last && !saved) unlockUpTo(last + 1);
+        localStorage.setItem(DAYS_KEY, '{}');
+      }
+    } catch (e) { /* ignore */ }
+    if (saved && saved.board.some((v, i) => v !== saved.puzzle.givens[i])) {
       startPuzzle(saved.puzzle, saved.board, saved.undo || [], saved.elapsed || 0,
-        saved.puzzleNo || 1);
+        saved.puzzleNo || 1, Number.isInteger(saved.day) ? saved.day : null);
       // Re-surface error marks (after the usual beat) on a restored board.
       afterChange();
     } else {
-      newPuzzle();
-      if (state.puzzleNo === 1) openRules();
+      playDay(days.today(), days.next(days.today(), -1));
+      if (firstVisit) openRules();
     }
   }
 
@@ -449,37 +478,11 @@
 
   // ---------- Level selector ----------
 
-  function renderLevels() {
-    const total = PUZZLES ? PUZZLES.length : 0;
-    const max = getMaxLevel();
-    const frag = document.createDocumentFragment();
-    for (let n = 1; n <= total; n++) {
-      const locked = n > max;
-      const current = n === state.puzzleNo;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'level-tile' + (locked ? ' locked' : '') + (current ? ' current' : '');
-      btn.textContent = String(n);
-      btn.setAttribute('aria-label', `Level ${n}${current ? ', current' : ''}${locked ? ', locked' : ''}`);
-      if (locked) btn.disabled = true;
-      else btn.addEventListener('click', () => goToLevel(n));
-      frag.appendChild(btn);
-    }
-    levelsGrid.innerHTML = '';
-    levelsGrid.appendChild(frag);
-  }
-
   function openLevels() {
-    if (!PUZZLES) return;
-    renderLevels();
     levelsOverlay.hidden = false;
+    days.show(state.day === null ? 7 : state.day);
     stopTimer();
-    const cur = levelsGrid.querySelector('.current');
-    if (cur) {
-      levelsGrid.scrollTop = cur.offsetTop - levelsGrid.offsetTop
-        - (levelsGrid.clientHeight - cur.clientHeight) / 2;
-    }
-    levelsCloseBtn.focus();
+    levelsCloseBtn.focus({ preventScroll: true });
   }
 
   function closeLevels() {
@@ -503,7 +506,7 @@
   howBtn.addEventListener('click', openRules);
   rulesCloseBtn.addEventListener('click', closeRules);
   rulesOverlay.addEventListener('click', (e) => { if (e.target === rulesOverlay) closeRules(); });
-  newPuzzleBtn.addEventListener('click', newPuzzle);
+  newPuzzleBtn.addEventListener('click', nextBoard);
   puzzleNoEl.addEventListener('click', openLevels);
   levelsCloseBtn.addEventListener('click', closeLevels);
   levelsOverlay.addEventListener('click', (e) => { if (e.target === levelsOverlay) closeLevels(); });
@@ -515,6 +518,8 @@
     getPuzzle: () => state.puzzle,
     getBoard: () => state.board.slice(),
     setCell: (i, v) => applyMove(i, v, true),
-    newPuzzle,
+    playDay,
+    goToLevel,
+    nextBoard,
   };
 })();
