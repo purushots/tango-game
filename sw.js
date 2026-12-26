@@ -4,13 +4,18 @@
  * while the cache keeps the app fully playable offline. */
 'use strict';
 
-const CACHE = 'tango-v3';
+const CACHE = 'tango-v4';
 const ASSETS = [
   './',
   './index.html',
-  './css/styles.css',
+  './css/shell.css',
+  './css/game.css',
+  './fonts/figtree.woff2',
   './js/engine.js',
   './js/puzzles.js',
+  './js/vendor/zzfx.js',
+  './js/vendor/confetti.js',
+  './js/feel.js',
   './js/app.js',
   './manifest.json',
   './icons/icon-192.png',

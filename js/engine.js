@@ -232,7 +232,7 @@
           return {
             cell: cn.a,
             value: MOON,
-            reason: `This = pair would need two suns, but this ${line.name} can't fit two more — both must be moons.`,
+            reason: `This = pair would need two suns, but this ${line.name} can't fit two more, so both must be moons.`,
             involved: [cn.b, ...placedS],
           };
         }
@@ -240,7 +240,7 @@
           return {
             cell: cn.a,
             value: SUN,
-            reason: `This = pair would need two moons, but this ${line.name} can't fit two more — both must be suns.`,
+            reason: `This = pair would need two moons, but this ${line.name} can't fit two more, so both must be suns.`,
             involved: [cn.b, ...placedM],
           };
         }
@@ -419,7 +419,7 @@
       return {
         cell,
         value: puzzle.solution[cell],
-        reason: `Fix this cell first — ${e.message}`,
+        reason: `Fix this cell first. ${e.message}`,
         involved: e.cells.slice(),
       };
     }
@@ -433,7 +433,7 @@
         return {
           cell: i,
           value: puzzle.solution[i],
-          reason: `This cell is incorrect — it should be a ${NAME[puzzle.solution[i]]}.`,
+          reason: `This cell is incorrect. It should be a ${NAME[puzzle.solution[i]]}.`,
           involved: [i],
         };
       }

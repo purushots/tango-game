@@ -29,25 +29,7 @@
   const HINT_LINGER_MS = 700;   // how long highlights stay after the fill
   const WIN_DELAY_MS = 600;     // let the last symbol pop before the overlay
 
-  const WIN_LINES = ['Solved!', 'Nicely done!', 'Bright work!', 'Smooth solving!'];
-
-  // ---------- Original symbol artwork (inline SVG) ----------
-
-  const SUN_RAYS = Array.from({ length: 8 }, (_, k) =>
-    `<rect x="16.3" y="2.4" width="3.4" height="5.2" rx="1.7" transform="rotate(${k * 45} 18 18)"/>`
-  ).join('');
-
-  const SUN_SVG =
-    `<svg class="sym" viewBox="0 0 36 36" aria-hidden="true">` +
-    `<g fill="#FF9B27" stroke="#D97A10" stroke-width="1.3" stroke-linejoin="round">` +
-    `<circle cx="18" cy="18" r="7.6"/>${SUN_RAYS}</g></svg>`;
-
-  // Crescent: outer circle r12.6 at (17.4,18.6) minus circle r11.4 offset to the
-  // upper-right; the two-arc path was computed from the circle intersections.
-  const MOON_SVG =
-    `<svg class="sym" viewBox="0 0 36 36" aria-hidden="true">` +
-    `<path d="M15.84 6.10 A12.6 12.6 0 1 0 29.08 23.32 A11.4 11.4 0 0 1 15.84 6.10 Z" ` +
-    `fill="#4D6FD3" stroke="#3D59B8" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
+  // ---------- Symbols ----------
 
   const EQ_SVG =
     `<svg viewBox="0 0 10 10" aria-hidden="true" fill="none" stroke-width="1.6" stroke-linecap="round">` +
@@ -57,12 +39,6 @@
     `<svg viewBox="0 0 10 10" aria-hidden="true" fill="none" stroke-width="1.6" stroke-linecap="round">` +
     `<path d="M2.2 2.2l5.6 5.6M7.8 2.2l-5.6 5.6"/></svg>`;
 
-  const LOCK_SVG =
-    `<svg class="lock" viewBox="0 0 16 16" aria-hidden="true" fill="none" ` +
-    `stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">` +
-    `<rect x="3.5" y="7" width="9" height="6.3" rx="1.3"/>` +
-    `<path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>`;
-
   // ---------- DOM ----------
 
   const $ = (id) => document.getElementById(id);
@@ -70,16 +46,17 @@
   const messageEl = $('message');
   const timerEl = $('timer');
   const puzzleNoEl = $('puzzleNo');
+  const levelName = $('levelName');
+  const toolsEl = $('tools');
   const undoBtn = $('undoBtn');
   const hintBtn = $('hintBtn');
   const clearBtn = $('clearBtn');
   const howBtn = $('howBtn');
   const rulesOverlay = $('rulesOverlay');
   const rulesCloseBtn = $('rulesCloseBtn');
-  const winOverlay = $('winOverlay');
+  const winPanel = $('winPanel');
   const winTitle = $('winTitle');
-  const winTime = $('winTime');
-  const winSolves = $('winSolves');
+  const winSub = $('winSub');
   const newPuzzleBtn = $('newPuzzleBtn');
   const levelsOverlay = $('levelsOverlay');
   const levelsGrid = $('levelsGrid');
@@ -162,7 +139,11 @@
 
   // ---------- Rendering ----------
 
-  function symbolFor(v) { return v === 1 ? SUN_SVG : v === 2 ? MOON_SVG : ''; }
+  function symbolFor(v) {
+    if (!v) return '';
+    const name = v === 1 ? 'sun' : 'moon';
+    return `<span class="tile ${name}"><svg aria-hidden="true"><use href="#${name}"/></svg></span>`;
+  }
 
   function cellLabel(i, v) {
     const name = v === 1 ? 'sun' : v === 2 ? 'moon' : 'empty';
@@ -184,6 +165,7 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'cell' + (state.puzzle.givens[i] !== 0 ? ' given' : '');
+      btn.style.setProperty('--i', Math.floor(i / SIZE) + (i % SIZE));
       btn.addEventListener('click', () => onTap(i));
       boardEl.appendChild(btn);
       cells.push(btn);
@@ -231,6 +213,7 @@
       }
     }
     setMessage(errors[0].message, 'error');
+    Feel.play('error');
   }
 
   // ---------- Moves ----------
@@ -261,25 +244,31 @@
   function onTap(i) {
     if (state.won || state.puzzle.givens[i] !== 0) return;
     applyMove(i, (state.board[i] + 1) % 3, true);
+    if (!state.won) Feel.play(['erase', 'place', 'alt'][state.board[i]]);
   }
 
   function onUndo() {
     if (state.won) return;
     const m = state.undo.pop();
     if (!m) return;
-    state.board[m.cell] = m.prev;
-    renderCell(m.cell);
+    Feel.play('erase');
+    if (m.board) {              // undoing Clear
+      state.board = m.board;
+      for (let i = 0; i < CELLS; i++) renderCell(i);
+    } else {
+      state.board[m.cell] = m.prev;
+      renderCell(m.cell);
+    }
     updateUndoBtn();
     afterChange();
   }
 
   function onClear() {
     if (state.won) return;
-    if (!window.confirm('Clear the board and start this puzzle over?')) return;
-    state.board = state.puzzle.givens.slice();
-    state.undo = [];
     clearTimeout(errTimer);
     cancelHint();
+    state.undo.push({ board: state.board });
+    state.board = state.puzzle.givens.slice();
     clearErrorMarks();
     setMessage('', '');
     for (let i = 0; i < CELLS; i++) renderCell(i);
@@ -313,6 +302,7 @@
     for (const c of h.involved) cells[c].classList.add('hint-involved');
     cells[h.cell].classList.add('hint-target');
     setMessage(h.reason, 'hint');
+    Feel.play('hint');
     hintFillTimer = setTimeout(() => {
       applyMove(h.cell, h.value, true); // a hint counts as a move for undo
       hintLingerTimer = setTimeout(() => {
@@ -339,14 +329,14 @@
       localStorage.setItem(SOLVES_KEY, String(solves));
       localStorage.removeItem(STATE_KEY);
     } catch (e) { /* ignore */ }
-    winTitle.textContent = WIN_LINES[Math.floor(Math.random() * WIN_LINES.length)];
-    winTime.textContent = 'Solved in ' + fmtTime(state.elapsed);
-    winSolves.textContent = solves === 1
-      ? 'Your first solve — welcome to Tango.'
-      : solves + ' puzzles solved';
+    winTitle.textContent = 'Level ' + state.puzzleNo + ' solved';
+    winSub.textContent = 'In ' + fmtTime(state.elapsed) + ', ' + (solves === 1 ? 'your first solve' : solves + ' solved so far');
     setMessage('', '');
     setTimeout(() => {
-      winOverlay.hidden = false;
+      boardEl.classList.add('won');
+      Feel.celebrate(boardEl, ['#ffcb47', '#d9480f', '#4660b5']);
+      toolsEl.hidden = true;
+      winPanel.hidden = false;
       newPuzzleBtn.focus();
     }, WIN_DELAY_MS);
   }
@@ -362,9 +352,11 @@
     state.won = false;
     cancelHint();
     clearBtn.disabled = false;
-    winOverlay.hidden = true;
+    winPanel.hidden = true;
+    toolsEl.hidden = false;
+    boardEl.classList.remove('won');
     clearTimeout(errTimer);
-    puzzleNoEl.textContent = '#' + puzzleNo;
+    levelName.textContent = 'Level ' + puzzleNo;
     buildBoard();
     setMessage('', '');
     updateUndoBtn();
@@ -437,6 +429,7 @@
       afterChange();
     } else {
       newPuzzle();
+      if (state.puzzleNo === 1) openRules();
     }
   }
 
@@ -445,7 +438,7 @@
   function openRules() {
     rulesOverlay.hidden = false;
     stopTimer();
-    rulesCloseBtn.focus();
+    rulesOverlay.firstElementChild.focus();
   }
 
   function closeRules() {
@@ -466,7 +459,7 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'level-tile' + (locked ? ' locked' : '') + (current ? ' current' : '');
-      btn.innerHTML = locked ? LOCK_SVG : String(n);
+      btn.textContent = String(n);
       btn.setAttribute('aria-label', `Level ${n}${current ? ', current' : ''}${locked ? ', locked' : ''}`);
       if (locked) btn.disabled = true;
       else btn.addEventListener('click', () => goToLevel(n));
@@ -503,6 +496,7 @@
 
   // ---------- Wiring ----------
 
+  Feel.arrowKeys(boardEl, () => cells, () => SIZE);
   undoBtn.addEventListener('click', onUndo);
   hintBtn.addEventListener('click', onHint);
   clearBtn.addEventListener('click', onClear);
